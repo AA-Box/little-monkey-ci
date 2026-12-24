@@ -1,0 +1,59 @@
+name: macOS checks
+run-name: ${{ inputs.check }} at ${{ inputs.sha }}
+
+# Started by the CI of sarollahi/little-monkey, which waits for the result.
+# The steps live there, in .github/actions/, so this always runs the ones that
+# belong to the commit under test.
+on:
+  workflow_dispatch:
+    inputs:
+      check:
+        description: Which check to run
+        type: choice
+        options: [rust-tests, computer-use-e2e]
+        required: true
+      sha:
+        description: Full id of the commit in sarollahi/little-monkey
+        type: string
+        required: true
+      group:
+        description: A newer run with the same group replaces this one
+        type: string
+        default: ""
+      save_cache:
+        description: Write dependency caches (pushes to develop only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ inputs.check }}-${{ inputs.group || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: ${{ inputs.check }}
+    runs-on: macos-latest
+    timeout-minutes: 180
+    steps:
+      - name: Accept only a full commit id
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Not a full commit id: $SHA"; exit 1; }
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: sarollahi/little-monkey
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      - if: inputs.check == 'rust-tests'
+        uses: ./.github/actions/macos-rust-tests
+        with:
+          save-cache: ${{ inputs.save_cache }}
+
+      - if: inputs.check == 'computer-use-e2e'
+        uses: ./.github/actions/macos-computer-use-e2e
