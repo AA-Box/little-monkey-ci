@@ -127,8 +127,20 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           repository: sarollahi/little-monkey
-          ref: ${{ inputs.sha }}
+          ref: develop
+          fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
+
+      # This job can save caches, so it takes the commit from the history of
+      # develop and from nowhere else.
+      - name: Go to the commit, which has to be on develop
+        shell: bash
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          git merge-base --is-ancestor "$SHA" HEAD || { echo "::error::$SHA is not on develop"; exit 1; }
+          git checkout --detach "$SHA"
 
       - uses: ./.github/actions/run-check
         with:
