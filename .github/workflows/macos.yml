@@ -20,7 +20,7 @@ on:
         type: string
         default: ""
       save_cache:
-        description: Write dependency caches (pushes to develop only)
+        description: No longer used. checks.yml saves the caches
         type: boolean
         default: false
       runner:
@@ -35,6 +35,10 @@ on:
 
 permissions:
   contents: read
+
+# Unreviewed code must not be able to change the caches of later runs. This file
+# only serves commits from before checks.yml, so it never saves any.
+cache-mode: read
 
 concurrency:
   group: ${{ inputs.check }}-${{ inputs.group || github.run_id }}
