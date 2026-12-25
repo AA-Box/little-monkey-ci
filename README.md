@@ -16,3 +16,6 @@ works: [docs/ci-helper.md](https://github.com/sarollahi/little-monkey/blob/devel
 
 This repository holds no secrets, and should stay that way: it runs code from
 branches that nobody has reviewed yet.
+
+For the same reason only commits that are already on `develop` can save caches.
+All other runs get a token that can only read them.

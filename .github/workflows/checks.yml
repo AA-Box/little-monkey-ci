@@ -25,12 +25,18 @@ on:
         type: string
         default: ""
       save_cache:
-        description: Write dependency caches (pushes to develop only)
+        description: Save dependency caches. Only works for commits on develop
         type: boolean
         default: false
 
 permissions:
   contents: read
+
+# This repository runs code that nobody has reviewed yet, and all runs share the
+# caches of its main branch. Such code must not be able to leave a changed cache
+# behind for later runs. GitHub enforces this through the job's cache token, so
+# it holds whatever the code under test does.
+cache-mode: read
 
 concurrency:
   group: checks-${{ inputs.group || github.run_id }}
@@ -43,6 +49,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       checks: ${{ steps.accept.outputs.checks }}
+      save: ${{ steps.save.outputs.save }}
     steps:
       - name: Accept only a full commit id and known runners
         id: accept
@@ -63,9 +70,25 @@ jobs:
             end' <<< "$CHECKS")"
           echo "checks=$checks" >> "$GITHUB_OUTPUT"
 
+      # The request alone is not enough: whoever can start this workflow could
+      # ask for it with any commit.
+      - name: Let only commits on develop save caches
+        id: save
+        if: inputs.save_cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          status="$(gh api "repos/sarollahi/little-monkey/compare/develop...$SHA" --jq .status)" || status=unknown
+          case "$status" in
+            identical | behind) echo "save=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::notice::$SHA is not on develop ($status), so this run saves no caches." ;;
+          esac
+
   check:
     name: ${{ matrix.check }} (${{ matrix.runner }})
     needs: accept
+    if: needs.accept.outputs.save != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -85,4 +108,42 @@ jobs:
         with:
           check: ${{ matrix.check }}
           runner: ${{ matrix.runner }}
-          save-cache: ${{ inputs.save_cache }}
+          save-cache: "false"
+
+  # The same job for commits on develop, which have been reviewed. A cache mode
+  # cannot depend on an input, so this has to be a job of its own.
+  check-and-save:
+    name: ${{ matrix.check }} (${{ matrix.runner }})
+    needs: accept
+    if: needs.accept.outputs.save == 'true'
+    cache-mode: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.accept.outputs.checks) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.minutes }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: sarollahi/little-monkey
+          ref: develop
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      # This job can save caches, so it takes the commit from the history of
+      # develop and from nowhere else.
+      - name: Go to the commit, which has to be on develop
+        shell: bash
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          git merge-base --is-ancestor "$SHA" HEAD || { echo "::error::$SHA is not on develop"; exit 1; }
+          git checkout --detach "$SHA"
+
+      - uses: ./.github/actions/run-check
+        with:
+          check: ${{ matrix.check }}
+          runner: ${{ matrix.runner }}
+          save-cache: "true"
