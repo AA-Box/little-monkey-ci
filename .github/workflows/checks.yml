@@ -1,0 +1,88 @@
+name: Checks
+run-name: ${{ inputs.label }} at ${{ inputs.sha }}
+
+# Started by the CI of sarollahi/little-monkey, where one job waits for this
+# whole run. Every check is a job of its own here, on the runner it needs. The
+# steps live in that repository, in .github/actions/, so this always runs the
+# ones that belong to the commit under test.
+on:
+  workflow_dispatch:
+    inputs:
+      label:
+        description: What this run is for, shown as its name
+        type: string
+        default: Checks
+      checks:
+        description: 'The checks to run: [{"check": "rust-tests", "runner": "ubuntu-22.04", "minutes": 90}]'
+        type: string
+        required: true
+      sha:
+        description: Full id of the commit in sarollahi/little-monkey
+        type: string
+        required: true
+      group:
+        description: A newer run with the same group replaces this one
+        type: string
+        default: ""
+      save_cache:
+        description: Write dependency caches (pushes to develop only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ inputs.group || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  accept:
+    name: accept the request
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      checks: ${{ steps.accept.outputs.checks }}
+    steps:
+      - name: Accept only a full commit id and known runners
+        id: accept
+        env:
+          SHA: ${{ inputs.sha }}
+          CHECKS: ${{ inputs.checks }}
+          # Only standard runners, which are free for a public repository.
+          RUNNERS: '["ubuntu-22.04", "ubuntu-24.04", "ubuntu-24.04-arm", "windows-latest", "windows-11-arm", "macos-latest", "macos-15"]'
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Not a full commit id: $SHA"; exit 1; }
+          checks="$(jq --compact-output --exit-status --argjson runners "$RUNNERS" '
+            if type == "array" and length > 0 and length <= 100 and all(.[];
+              (.check | type == "string" and test("^[a-z0-9-]+$"))
+              and (.runner as $runner | $runners | index([$runner]) != null)
+              and (.minutes | type == "number" and . >= 1 and . <= 240 and . == floor))
+            then map({check, runner, minutes})
+            else error("not a list of checks this repository runs")
+            end' <<< "$CHECKS")"
+          echo "checks=$checks" >> "$GITHUB_OUTPUT"
+
+  check:
+    name: ${{ matrix.check }} (${{ matrix.runner }})
+    needs: accept
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.accept.outputs.checks) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.minutes }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: sarollahi/little-monkey
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      # The commit's own action knows the checks by name and refuses a name it
+      # does not know.
+      - uses: ./.github/actions/run-check
+        with:
+          check: ${{ matrix.check }}
+          runner: ${{ matrix.runner }}
+          save-cache: ${{ inputs.save_cache }}
